@@ -6,6 +6,7 @@ import { useCrisisStore } from "@/store/crisisStore";
 import { computeReroute, generateReason, type RerouteResult, type Supplier } from "@/lib/reroute";
 import { useCountUp } from "@/hooks/useCountUp";
 import AnalystBriefing from "./AnalystBriefing";
+import ErrorBoundary from "./ErrorBoundary";
 
 // ─── SPR calc ─────────────────────────────────────────────────────────────────
 function sprDays(loss: number) { return Math.max(0, 9.5 - (loss / 10) * 1.2); }
@@ -165,7 +166,9 @@ export default function RecommendationsPanel({ suppliers }: { suppliers: Supplie
           </div>
 
           {/* ── AI Briefing card ── */}
-          <AnalystBriefing suppliers={suppliers} />
+          <ErrorBoundary name="AI Analyst Briefing">
+            <AnalystBriefing suppliers={suppliers} />
+          </ErrorBoundary>
         </motion.div>
       )}
     </AnimatePresence>
