@@ -2,17 +2,32 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ─── Design tokens ──────────────────────────────────────────────────────── */
 :root {
-  --bg-primary: #0a0e14;
+  --bg-primary:   #0a0e14;
   --bg-secondary: #0d1117;
-  --bg-panel: #111827;
-  --accent-blue: #3b82f6;
+  --bg-panel:     #111827;
+  --accent-blue:  #3b82f6;
   --accent-amber: #f59e0b;
-  --accent-red: #ef4444;
+  --accent-red:   #ef4444;
   --accent-green: #22c55e;
   --text-primary: #e2e8f0;
-  --text-muted: #64748b;
-  --border: #1e293b;
+  --text-muted:   #64748b;
+  --border:       #1e293b;
+
+  /* Panel glass system */
+  --glass-bg:     rgba(10, 14, 20, 0.82);
+  --glass-border: rgba(59, 130, 246, 0.22);
+  --glass-blur:   14px;
+  --glass-shadow: 0 0 24px rgba(59, 130, 246, 0.09),
+                  inset 0 1px 0 rgba(59, 130, 246, 0.07);
+  --panel-radius: 0.75rem;   /* 12px */
+}
+
+/* ─── Base ───────────────────────────────────────────────────────────────── */
+html, body {
+  height: 100%;
+  overflow: hidden; /* prevent scroll on demo display */
 }
 
 body {
@@ -20,8 +35,103 @@ body {
   color: var(--text-primary);
 }
 
+/* ─── Command-center background texture ──────────────────────────────────── */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+
+  /* Fine dot grid */
+  background-image:
+    radial-gradient(circle, rgba(59,130,246,0.08) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+/* Scanline overlay */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+
+  background: repeating-linear-gradient(
+    0deg,
+    transparent,
+    transparent 3px,
+    rgba(0, 0, 0, 0.08) 3px,
+    rgba(0, 0, 0, 0.08) 4px
+  );
+}
+
+/* Ensure content sits above texture layers */
+nav, main {
+  position: relative;
+  z-index: 1;
+}
+
+/* ─── Glass panel utility ─────────────────────────────────────────────────── */
+@layer components {
+  .glass-panel {
+    background: var(--glass-bg);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--glass-shadow);
+    backdrop-filter: blur(var(--glass-blur));
+    border-radius: var(--panel-radius);
+    overflow: hidden;
+  }
+
+  /* Consistent panel header divider */
+  .panel-header {
+    @apply px-4 py-2.5 flex items-center gap-2;
+    border-bottom: 1px solid rgba(59, 130, 246, 0.14);
+  }
+
+  .panel-title {
+    @apply text-[10px] font-semibold tracking-widest uppercase;
+    color: #94a3b8;
+  }
+
+  /* Glow dot accent */
+  .dot-accent {
+    @apply w-1.5 h-1.5 rounded-full shrink-0;
+  }
+
+  /* Button hover glow */
+  .btn-panel {
+    @apply rounded-lg transition-all duration-150 focus:outline-none;
+    border: 1px solid rgba(255,255,255,0.06);
+    background: rgba(255,255,255,0.03);
+  }
+  .btn-panel:hover {
+    border-color: rgba(59,130,246,0.3);
+    background: rgba(59,130,246,0.06);
+    box-shadow: 0 0 10px rgba(59,130,246,0.1);
+  }
+  .btn-panel:focus-visible {
+    box-shadow: 0 0 0 1px rgba(59,130,246,0.6);
+  }
+}
+
+/* ─── Scrollbar ───────────────────────────────────────────────────────────── */
+::-webkit-scrollbar          { width: 4px; }
+::-webkit-scrollbar-track    { background: transparent; }
+::-webkit-scrollbar-thumb    { background: rgba(59,130,246,0.2); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(59,130,246,0.4); }
+
+/* ─── Misc ────────────────────────────────────────────────────────────────── */
 @layer utilities {
-  .text-balance {
-    text-wrap: balance;
+  .text-balance { text-wrap: balance; }
+
+  /* Responsive panel width — 256px on 1280px screens, 288px wider */
+  .panel-w {
+    width: 256px;
+  }
+  @screen xl {
+    .panel-w {
+      width: 288px;
+    }
   }
 }

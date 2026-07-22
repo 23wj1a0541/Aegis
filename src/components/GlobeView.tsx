@@ -400,15 +400,7 @@ export default function GlobeView({ data }: { data: WorldData }) {
             className="fixed z-50 pointer-events-none"
             style={{ left: tooltip.x + 14, top: tooltip.y - 10 }}
           >
-            <div
-              className="rounded-lg px-3 py-2 text-xs shadow-xl space-y-0.5"
-              style={{
-                background: "rgba(13,17,23,0.95)",
-                border: "1px solid #1e293b",
-                backdropFilter: "blur(8px)",
-                minWidth: 160,
-              }}
-            >
+            <div className="glass-panel px-3 py-2 text-xs shadow-xl space-y-0.5" style={{ minWidth: 152 }}>
               <p className="font-semibold text-slate-100">{tooltip.supplier.name}</p>
               <p style={{ color: "#64748b" }} className="capitalize">
                 Region:{" "}
@@ -444,10 +436,9 @@ export default function GlobeView({ data }: { data: WorldData }) {
 
       {/* Legend */}
       <div
-        className="absolute bottom-6 left-6 text-xs space-y-1.5 rounded-lg px-3 py-2"
-        style={{ background: "rgba(13,17,23,0.85)", border: "1px solid #1e293b" }}
+        className="absolute bottom-5 left-4 text-xs space-y-1.5 glass-panel px-3 py-2.5"
       >
-        <p style={{ color: "#64748b" }} className="uppercase tracking-widest text-[10px] mb-2">
+        <p style={{ color: "#64748b" }} className="uppercase tracking-widest text-[9px] mb-1.5">
           Supply Routes
         </p>
         <LegendRow color="#3b82f6" label="Hormuz corridor" />

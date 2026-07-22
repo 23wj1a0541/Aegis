@@ -25,9 +25,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`}>
-      <body className="font-sans bg-bg-primary text-slate-200 antialiased min-h-screen">
+      <body className="font-sans bg-bg-primary text-slate-200 antialiased h-screen overflow-hidden">
         <Navbar />
-        <main>{children}</main>
+        <main className="relative" style={{ height: "calc(100vh - 48px)" }}>{children}</main>
       </body>
     </html>
   );

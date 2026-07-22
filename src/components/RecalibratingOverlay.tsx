@@ -51,14 +51,8 @@ export default function RecalibratingOverlay({ active }: Props) {
           />
 
           {/* Centre label */}
-          <div
-            className="relative flex flex-col items-center gap-3 rounded-xl px-8 py-5"
-            style={{
-              background: "rgba(10,14,20,0.82)",
-              border: "1px solid rgba(59,130,246,0.35)",
-              boxShadow: "0 0 32px rgba(59,130,246,0.12)",
-              backdropFilter: "blur(10px)",
-            }}
+          <div className="glass-panel relative flex flex-col items-center gap-3 px-8 py-5"
+            style={{ boxShadow: "0 0 32px rgba(59,130,246,0.14)" }}
           >
             <div className="flex items-center gap-2">
               {/* Spinning ring */}
