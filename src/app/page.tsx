@@ -1,17 +1,12 @@
 import GlobeView from "@/components/GlobeView";
 import CrisisPanel from "@/components/CrisisPanel";
+import RecommendationsPanel from "@/components/RecommendationsPanel";
 import worldData from "../../data/world.json";
 import type { Crisis } from "@/store/crisisStore";
+import type { Supplier } from "@/lib/reroute";
 
-interface Supplier {
-  id: string;
-  name: string;
-  lat: number;
-  lng: number;
-  region: "hormuz" | "non-hormuz";
-  base_share_pct: number;
-  grade: string;
-}
+// GlobeView expects region as a literal union; reroute.ts uses string — both are compatible at runtime
+type GlobeSupplier = Omit<Supplier, "region"> & { region: "hormuz" | "non-hormuz" };
 
 export default function Home() {
   return (
@@ -19,10 +14,11 @@ export default function Home() {
       <GlobeView
         data={{
           refineries: worldData.refineries,
-          suppliers: worldData.suppliers as Supplier[],
+          suppliers: worldData.suppliers as GlobeSupplier[],
         }}
       />
       <CrisisPanel crises={worldData.crises as Crisis[]} />
+      <RecommendationsPanel suppliers={worldData.suppliers as Supplier[]} />
     </div>
   );
 }

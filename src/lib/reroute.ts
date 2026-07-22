@@ -110,3 +110,42 @@ export function computeReroute(
   // Sort by viability score descending
   return results.sort((a, b) => b.viabilityScore - a.viabilityScore);
 }
+
+// ─── Human-readable reason string ────────────────────────────────────────────
+
+const ESTABLISHED_CHANNELS = new Set(["russia", "nigeria", "angola", "us"]);
+
+export function generateReason(result: RerouteResult, crisis: Crisis): string {
+  const parts: string[] = [];
+  const s = result.supplier;
+
+  // Grade compatibility
+  if (s.grade === "light sweet") {
+    parts.push("Light sweet grade compatible with Jamnagar & Paradip");
+  } else if (s.grade === "medium sweet") {
+    parts.push("Medium sweet grade accepted across major Indian refineries");
+  } else if (s.grade === "light sour") {
+    parts.push("Light sour grade processable at Jamnagar");
+  } else {
+    parts.push("Medium sour blend viable at Nayara & Jamnagar");
+  }
+
+  // Route safety
+  const affectedRegions = new Set(crisis.affected_regions);
+  if (!affectedRegions.has(s.region)) {
+    parts.push("non-" + (affectedRegions.has("hormuz") ? "Hormuz" : "disrupted") + " route");
+  }
+
+  // Established channel
+  if (ESTABLISHED_CHANNELS.has(s.id)) {
+    parts.push("established Indian import channel");
+  }
+
+  // Distance note for far suppliers
+  const distKm = haversineKm(s.lat, s.lng, INDIA_LAT, INDIA_LNG);
+  if (distKm > 12000) {
+    parts.push("longer transit ~" + Math.round(distKm / 800) + " days");
+  }
+
+  return parts.join("; ");
+}

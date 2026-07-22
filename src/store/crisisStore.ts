@@ -11,15 +11,19 @@ export interface Crisis {
 
 interface CrisisStore {
   activeCrisis: Crisis | null;
+  crisisActivatedAt: number | null; // performance.now() timestamp when crisis was clicked
   setActiveCrisis: (crisis: Crisis | null) => void;
   toggleCrisis: (crisis: Crisis) => void;
 }
 
 export const useCrisisStore = create<CrisisStore>((set, get) => ({
   activeCrisis: null,
-  setActiveCrisis: (crisis) => set({ activeCrisis: crisis }),
+  crisisActivatedAt: null,
+  setActiveCrisis: (crisis) =>
+    set({ activeCrisis: crisis, crisisActivatedAt: crisis ? performance.now() : null }),
   toggleCrisis: (crisis) => {
     const current = get().activeCrisis;
-    set({ activeCrisis: current?.id === crisis.id ? null : crisis });
+    const next = current?.id === crisis.id ? null : crisis;
+    set({ activeCrisis: next, crisisActivatedAt: next ? performance.now() : null });
   },
 }));
