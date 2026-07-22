@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useCrisisStore } from "@/store/crisisStore";
 import { computeReroute, generateReason, type RerouteResult, type Supplier } from "@/lib/reroute";
 import { useCountUp } from "@/hooks/useCountUp";
+import AnalystBriefing from "./AnalystBriefing";
 
 // ─── SPR cover calc ──────────────────────────────────────────────────────────
 // Base: 9.5 days. Each 10% supply loss trims ~1.2 days.
@@ -187,12 +188,16 @@ export default function RecommendationsPanel({
           animate={{ opacity: 1, x: 0 }}
           exit={{ opacity: 0, x: 40 }}
           transition={{ type: "spring", stiffness: 280, damping: 28 }}
-          className="fixed z-40 right-4 w-72 flex flex-col gap-0"
-          // Sit below the crisis panel (top: 20px nav + ~280px crisis panel + 8px gap)
-          style={{ top: "calc(5rem + 288px)" }}
+          className="fixed z-40 right-4 w-72 flex flex-col gap-2 overflow-y-auto"
+          style={{
+            top: "calc(5rem + 288px)",
+            maxHeight: "calc(100vh - 5rem - 288px - 12px)",
+            paddingBottom: "8px",
+          }}
         >
+          {/* ── Procurement recommendations card ── */}
           <div
-            className="rounded-xl overflow-hidden"
+            className="rounded-xl overflow-hidden shrink-0"
             style={{
               background: "rgba(10, 14, 20, 0.92)",
               border: "1px solid rgba(59,130,246,0.3)",
@@ -293,6 +298,9 @@ export default function RecommendationsPanel({
               </AnimatePresence>
             </div>
           </div>
+
+          {/* ── AI Analyst Briefing card ── */}
+          <AnalystBriefing suppliers={suppliers} />
         </motion.div>
       )}
     </AnimatePresence>
