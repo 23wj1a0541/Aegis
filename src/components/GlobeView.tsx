@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import dynamic from "next/dynamic";
 import { motion, AnimatePresence } from "framer-motion";
 import type { GlobeMethods } from "react-globe.gl";
+import { useCrisisStore } from "@/store/crisisStore";
 
 // react-globe.gl uses browser APIs — must be client-only
 const Globe = dynamic(() => import("react-globe.gl"), { ssr: false });
@@ -216,13 +217,45 @@ export default function GlobeView({ data }: { data: WorldData }) {
   }, []);
 
   // Attach supplier metadata onto ring data for hover detection
+  const activeCrisis = useCrisisStore((s) => s.activeCrisis);
+
+  // Determine which supplier IDs are affected by the active crisis
+  const affectedIds = new Set<string>();
+  if (activeCrisis) {
+    data.suppliers.forEach((s) => {
+      if (
+        activeCrisis.affected_regions.includes(s.region) ||
+        activeCrisis.affected_regions.includes(s.id)
+      ) {
+        affectedIds.add(s.id);
+      }
+    });
+  }
+
+  const isAffected = (supplierId: string) =>
+    activeCrisis ? affectedIds.has(supplierId) : false;
+
+  const arcColor = (arc: ArcDatum): string => {
+    if (!activeCrisis) {
+      return arc.supplier.region === "hormuz" ? "#3b82f6" : "#22c55e";
+    }
+    if (affectedIds.has(arc.supplier.id)) return "#ef4444";
+    return arc.supplier.region === "hormuz"
+      ? "rgba(59,130,246,0.25)"
+      : "rgba(34,197,94,0.25)";
+  };
+
   const supplierRings: (RingDatum & { _supplier: Supplier })[] = data.suppliers.map((s) => ({
     lat: s.lat,
     lng: s.lng,
     maxR: Math.sqrt(s.base_share_pct) * 1.4,
-    propagationSpeed: 1.5,
-    repeatPeriod: 1200 + s.base_share_pct * 20,
-    color: s.region === "hormuz" ? "rgba(59,130,246,0.6)" : "rgba(34,197,94,0.6)",
+    propagationSpeed: isAffected(s.id) ? 3.5 : 1.5,
+    repeatPeriod: isAffected(s.id) ? 600 : 1200 + s.base_share_pct * 20,
+    color: isAffected(s.id)
+      ? "rgba(239,68,68,0.7)"
+      : s.region === "hormuz"
+      ? "rgba(59,130,246,0.6)"
+      : "rgba(34,197,94,0.6)",
     _supplier: s,
   }));
 
@@ -235,14 +268,15 @@ export default function GlobeView({ data }: { data: WorldData }) {
     color: "rgba(245,158,11,0.7)",
   }));
 
-  // Tanker custom objects as small glowing points
+  // Tanker moving dots — affected routes turn red
   const tankerObjects = tankers.map((t) => {
     const [lat, lng] = slerp(
       t.arc.startLat, t.arc.startLng,
       t.arc.endLat, t.arc.endLng,
       t.progress
     );
-    return { lat, lng, color: t.color, id: t.id };
+    const color = arcColor(t.arc);
+    return { lat, lng, color, id: t.id };
   });
 
   return (
@@ -254,7 +288,7 @@ export default function GlobeView({ data }: { data: WorldData }) {
         // ── Globe appearance ────────────────────────────────────────────────
         globeImageUrl="//unpkg.com/three-globe/example/img/earth-night.jpg"
         backgroundImageUrl="//unpkg.com/three-globe/example/img/night-sky.png"
-        atmosphereColor="#1e40af"
+        atmosphereColor={activeCrisis ? "#7f1d1d" : "#1e40af"}
         atmosphereAltitude={0.15}
         // ── Arcs ────────────────────────────────────────────────────────────
         arcsData={arcs}
@@ -262,7 +296,7 @@ export default function GlobeView({ data }: { data: WorldData }) {
         arcStartLng={(d: unknown) => (d as ArcDatum).startLng}
         arcEndLat={(d: unknown) => (d as ArcDatum).endLat}
         arcEndLng={(d: unknown) => (d as ArcDatum).endLng}
-        arcColor={(d: unknown) => (d as ArcDatum).color}
+        arcColor={(d: unknown) => arcColor(d as ArcDatum)}
         arcAltitude={0.25}
         arcStroke={0.4}
         arcDashLength={0.4}
