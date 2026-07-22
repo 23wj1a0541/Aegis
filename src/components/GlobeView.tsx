@@ -1,185 +1,149 @@
 "use client";
 
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import dynamic from "next/dynamic";
 import { motion, AnimatePresence } from "framer-motion";
 import type { GlobeMethods } from "react-globe.gl";
 import { useCrisisStore } from "@/store/crisisStore";
+import { computeReroute } from "@/lib/reroute";
+import RecalibratingOverlay from "./RecalibratingOverlay";
 
-// react-globe.gl uses browser APIs — must be client-only
 const Globe = dynamic(() => import("react-globe.gl"), { ssr: false });
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-interface Refinery {
-  name: string;
-  lat: number;
-  lng: number;
-  capacity_bpd: number;
-}
-
+interface Refinery { name: string; lat: number; lng: number; capacity_bpd: number }
 interface Supplier {
-  id: string;
-  name: string;
-  lat: number;
-  lng: number;
-  region: "hormuz" | "non-hormuz";
-  base_share_pct: number;
-  grade: string;
+  id: string; name: string; lat: number; lng: number;
+  region: "hormuz" | "non-hormuz"; base_share_pct: number; grade: string;
 }
-
-interface WorldData {
-  refineries: Refinery[];
-  suppliers: Supplier[];
-}
+interface WorldData { refineries: Refinery[]; suppliers: Supplier[] }
 
 interface ArcDatum {
-  startLat: number;
-  startLng: number;
-  endLat: number;
-  endLng: number;
-  color: string;
-  supplier: Supplier;
-  refinery: Refinery;
-  _idx: number;
+  startLat: number; startLng: number; endLat: number; endLng: number;
+  color: string; supplier: Supplier; refinery: Refinery; _idx: number;
 }
-
 interface RingDatum {
-  lat: number;
-  lng: number;
-  maxR: number;
-  propagationSpeed: number;
-  repeatPeriod: number;
-  color: string;
+  lat: number; lng: number; maxR: number;
+  propagationSpeed: number; repeatPeriod: number; color: string;
 }
 
+// A moving dot on the globe surface
 interface TankerDatum {
   id: string;
   arc: ArcDatum;
-  progress: number; // 0–1 along the arc
-  color: string;
+  progress: number;   // 0–1 position along arc
+  opacity: number;    // 0–1 (fades to 0 for affected routes)
+  dying: boolean;     // true = animate to opacity 0 then remove
+  reroute: boolean;   // true = this is an extra reroute tanker
 }
 
-interface TooltipState {
-  x: number;
-  y: number;
-  supplier: Supplier;
-}
+interface TooltipState { x: number; y: number; supplier: Supplier }
+
+// Phase of crisis transition
+type CrisisPhase = "nominal" | "recalibrating" | "active";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-/** Spherical interpolation between two lat/lng points. t = 0..1 */
 function slerp(
-  lat1: number, lng1: number,
-  lat2: number, lng2: number,
-  t: number
+  lat1: number, lng1: number, lat2: number, lng2: number, t: number
 ): [number, number] {
   const toRad = (d: number) => (d * Math.PI) / 180;
   const toDeg = (r: number) => (r * 180) / Math.PI;
-
-  const φ1 = toRad(lat1), λ1 = toRad(lng1);
-  const φ2 = toRad(lat2), λ2 = toRad(lng2);
-
-  const x1 = Math.cos(φ1) * Math.cos(λ1);
-  const y1 = Math.cos(φ1) * Math.sin(λ1);
-  const z1 = Math.sin(φ1);
-
-  const x2 = Math.cos(φ2) * Math.cos(λ2);
-  const y2 = Math.cos(φ2) * Math.sin(λ2);
-  const z2 = Math.sin(φ2);
-
-  const dot = x1 * x2 + y1 * y2 + z1 * z2;
+  const φ1 = toRad(lat1), λ1 = toRad(lng1), φ2 = toRad(lat2), λ2 = toRad(lng2);
+  const x1 = Math.cos(φ1)*Math.cos(λ1), y1 = Math.cos(φ1)*Math.sin(λ1), z1 = Math.sin(φ1);
+  const x2 = Math.cos(φ2)*Math.cos(λ2), y2 = Math.cos(φ2)*Math.sin(λ2), z2 = Math.sin(φ2);
+  const dot = x1*x2 + y1*y2 + z1*z2;
   const omega = Math.acos(Math.min(Math.max(dot, -1), 1));
   if (omega < 1e-10) return [lat1, lng1];
-
   const sinO = Math.sin(omega);
-  const s1 = Math.sin((1 - t) * omega) / sinO;
-  const s2 = Math.sin(t * omega) / sinO;
-
-  const xr = s1 * x1 + s2 * x2;
-  const yr = s1 * y1 + s2 * y2;
-  const zr = s1 * z1 + s2 * z2;
-
-  return [toDeg(Math.asin(Math.min(Math.max(zr, -1), 1))), toDeg(Math.atan2(yr, xr))];
+  const s1 = Math.sin((1-t)*omega)/sinO, s2 = Math.sin(t*omega)/sinO;
+  return [
+    toDeg(Math.asin(Math.min(Math.max(s1*z1 + s2*z2, -1), 1))),
+    toDeg(Math.atan2(s1*y1 + s2*y2, s1*x1 + s2*x2)),
+  ];
 }
 
-/** Build a list of TankerDatum with staggered random offsets */
-function buildTankers(arcs: ArcDatum[]): TankerDatum[] {
+function buildBaseTankers(arcs: ArcDatum[]): TankerDatum[] {
   return arcs.map((arc, i) => ({
-    id: `${arc.supplier.id}-${arc.refinery.name}-${i}`,
-    arc,
-    progress: Math.random(), // staggered start
-    color: arc.color,
+    id: `base-${arc.supplier.id}-${arc.refinery.name}-${i}`,
+    arc, progress: Math.random(), opacity: 1, dying: false, reroute: false,
   }));
 }
 
-// ─── Component ────────────────────────────────────────────────────────────────
+// ─── Main component ────────────────────────────────────────────────────────────
 
 export default function GlobeView({ data }: { data: WorldData }) {
-  const globeRef = useRef<GlobeMethods>(undefined);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState({ w: 800, h: 800 });
-  const [arcs, setArcs] = useState<ArcDatum[]>([]);
+  const globeRef       = useRef<GlobeMethods>(undefined);
+  const containerRef   = useRef<HTMLDivElement>(null);
+  const animRef        = useRef<number>(0);
+  const tankersRef     = useRef<TankerDatum[]>([]);
+  const autoRotate     = useRef(true);
+  const prevCrisisId   = useRef<string | null>(null);
+
+  const [size, setSize]       = useState({ w: 800, h: 800 });
+  const [arcs, setArcs]       = useState<ArcDatum[]>([]);
   const [tankers, setTankers] = useState<TankerDatum[]>([]);
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
-  const autoRotate = useRef(true);
-  const animRef = useRef<number>(0);
-  const tankersRef = useRef<TankerDatum[]>([]);
+  const [phase, setPhase]     = useState<CrisisPhase>("nominal");
 
-  // ── Resize observer ────────────────────────────────────────────────────────
+  const activeCrisis = useCrisisStore((s) => s.activeCrisis);
+
+  // ── Resize observer ──────────────────────────────────────────────────────
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    const ro = new ResizeObserver((entries) => {
-      const { width, height } = entries[0].contentRect;
+    const ro = new ResizeObserver((e) => {
+      const { width, height } = e[0].contentRect;
       setSize({ w: width, h: height });
     });
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
 
-  // ── Build arcs + rings from data ───────────────────────────────────────────
+  // ── Build base arcs once ─────────────────────────────────────────────────
   useEffect(() => {
     const newArcs: ArcDatum[] = [];
-
     let idx = 0;
     data.suppliers.forEach((supplier) => {
       data.refineries.forEach((refinery) => {
         newArcs.push({
-          startLat: supplier.lat,
-          startLng: supplier.lng,
-          endLat: refinery.lat,
-          endLng: refinery.lng,
+          startLat: supplier.lat, startLng: supplier.lng,
+          endLat: refinery.lat, endLng: refinery.lng,
           color: supplier.region === "hormuz" ? "#3b82f6" : "#22c55e",
-          supplier,
-          refinery,
-          _idx: idx++,
+          supplier, refinery, _idx: idx++,
         });
       });
     });
-
     setArcs(newArcs);
-
-    const initialTankers = buildTankers(newArcs);
-    tankersRef.current = initialTankers;
-    setTankers([...initialTankers]);
+    const baseTankers = buildBaseTankers(newArcs);
+    tankersRef.current = baseTankers;
+    setTankers([...baseTankers]);
   }, [data]);
 
-  // ── Animate tankers along arcs ─────────────────────────────────────────────
+  // ── RAF loop — advance progress & fade dying tankers ────────────────────
   useEffect(() => {
-    const PERIOD_MS = 8000; // 8-second loop
+    const PERIOD_MS   = 8000;
+    const FADE_RATE   = 1 / (1.5 * 60); // fade out over ~1.5 s @ 60 fps
     let last = performance.now();
 
     const tick = (now: number) => {
       const dt = now - last;
       last = now;
+      const dtFrames = dt / (1000 / 60);
 
-      tankersRef.current = tankersRef.current.map((t) => ({
-        ...t,
-        progress: (t.progress + dt / PERIOD_MS) % 1,
-      }));
+      tankersRef.current = tankersRef.current
+        .map((t) => {
+          const newProgress = (t.progress + dt / PERIOD_MS) % 1;
+          if (t.dying) {
+            const newOpacity = Math.max(0, t.opacity - FADE_RATE * dtFrames);
+            return { ...t, progress: newProgress, opacity: newOpacity };
+          }
+          return { ...t, progress: newProgress };
+        })
+        .filter((t) => !(t.dying && t.opacity <= 0));
+
       setTankers([...tankersRef.current]);
-
       animRef.current = requestAnimationFrame(tick);
     };
 
@@ -187,21 +151,167 @@ export default function GlobeView({ data }: { data: WorldData }) {
     return () => cancelAnimationFrame(animRef.current);
   }, []);
 
-  // ── Auto-rotation ──────────────────────────────────────────────────────────
+  // ── Crisis transition logic ──────────────────────────────────────────────
   useEffect(() => {
-    const id = setInterval(() => {
-      if (autoRotate.current && globeRef.current) {
-        globeRef.current.controls().autoRotate = true;
-      }
-    }, 100);
-    return () => clearInterval(id);
-  }, []);
+    const crisisId = activeCrisis?.id ?? null;
+    if (crisisId === prevCrisisId.current) return;
+    prevCrisisId.current = crisisId;
 
-  // ── Set initial camera + rotation config ──────────────────────────────────
+    if (!activeCrisis) {
+      // Returning to nominal — rebuild clean base tankers from current arcs
+      setPhase("nominal");
+      const current = tankersRef.current;
+      // Keep only non-reroute, un-dying; reset opacity
+      const cleaned = current
+        .filter((t) => !t.reroute)
+        .map((t) => ({ ...t, dying: false, opacity: 1 }));
+      tankersRef.current = cleaned;
+      setTankers([...cleaned]);
+      return;
+    }
+
+    // ── New crisis activated ──────────────────────────────────────────────
+
+    // 1. Mark affected tankers as dying
+    const affectedRegions = new Set(activeCrisis.affected_regions);
+    tankersRef.current = tankersRef.current.map((t) => {
+      const s = t.arc.supplier;
+      const isAff = affectedRegions.has(s.region) || affectedRegions.has(s.id);
+      return isAff ? { ...t, dying: true } : t;
+    });
+    setTankers([...tankersRef.current]);
+
+    // 2. Show recalibrating for 800 ms, then spawn reroute tankers
+    setPhase("recalibrating");
+
+    const timer = setTimeout(() => {
+      setPhase("active");
+
+      // Compute reroute weights
+      const rerouteResults = computeReroute(data.suppliers, activeCrisis);
+      const totalViability = rerouteResults.reduce((s, r) => s + r.viabilityScore, 0);
+
+      // Remove any stale reroute tankers from a previous crisis
+      const base = tankersRef.current.filter((t) => !t.reroute);
+
+      // For each unaffected arc, spawn 2–3 extra reroute tankers
+      const newArcs = arcs.filter((arc) => {
+        const s = arc.supplier;
+        return !affectedRegions.has(s.region) && !affectedRegions.has(s.id);
+      });
+
+      const extraTankers: TankerDatum[] = [];
+      newArcs.forEach((arc) => {
+        const result = rerouteResults.find((r) => r.supplier.id === arc.supplier.id);
+        if (!result) return;
+        // Scale extra dots: 2 base + 1 more if high viability share
+        const weight = totalViability > 0 ? result.viabilityScore / totalViability : 0;
+        const count = weight > 0.18 ? 3 : 2;
+        for (let k = 0; k < count; k++) {
+          extraTankers.push({
+            id: `reroute-${arc.supplier.id}-${arc.refinery.name}-${k}-${Date.now()}`,
+            arc,
+            progress: Math.random(),
+            opacity: 1,
+            dying: false,
+            reroute: true,
+          });
+        }
+      });
+
+      tankersRef.current = [...base, ...extraTankers];
+      setTankers([...tankersRef.current]);
+    }, 800);
+
+    return () => clearTimeout(timer);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeCrisis]);
+
+  // ── Reroute results for arc thickness ───────────────────────────────────
+  const rerouteResults = useMemo(
+    () => computeReroute(data.suppliers, activeCrisis),
+    [data.suppliers, activeCrisis]
+  );
+
+  const rerouteById = useMemo(() => {
+    const m = new Map<string, number>();
+    rerouteResults.forEach((r) => m.set(r.supplier.id, r.viabilityScore));
+    return m;
+  }, [rerouteResults]);
+
+  // ── Per-arc derived props ────────────────────────────────────────────────
+  const affectedIds = useMemo(() => {
+    const s = new Set<string>();
+    if (!activeCrisis) return s;
+    const regions = new Set(activeCrisis.affected_regions);
+    data.suppliers.forEach((sup) => {
+      if (regions.has(sup.region) || regions.has(sup.id)) s.add(sup.id);
+    });
+    return s;
+  }, [activeCrisis, data.suppliers]);
+
+  const getArcColor = useCallback((arc: ArcDatum): string => {
+    if (phase === "nominal" || phase === "recalibrating") {
+      return arc.supplier.region === "hormuz" ? "#3b82f6" : "#22c55e";
+    }
+    if (affectedIds.has(arc.supplier.id)) return "rgba(239,68,68,0.15)";
+    const score = rerouteById.get(arc.supplier.id) ?? 0;
+    const bright = 0.4 + (score / 100) * 0.6; // 0.4–1.0
+    return arc.supplier.region === "hormuz"
+      ? `rgba(59,130,246,${bright.toFixed(2)})`
+      : `rgba(34,197,94,${bright.toFixed(2)})`;
+  }, [phase, affectedIds, rerouteById]);
+
+  const getArcStroke = useCallback((arc: ArcDatum): number => {
+    if (!activeCrisis || phase !== "active") return 0.4;
+    if (affectedIds.has(arc.supplier.id)) return 0.15;
+    const score = rerouteById.get(arc.supplier.id) ?? 0;
+    return 0.3 + (score / 100) * 0.7; // 0.3–1.0
+  }, [activeCrisis, phase, affectedIds, rerouteById]);
+
+  // ── Rings ────────────────────────────────────────────────────────────────
+  const supplierRings: (RingDatum & { _supplier: Supplier })[] = data.suppliers.map((s) => {
+    const affected = affectedIds.has(s.id) && phase === "active";
+    return {
+      lat: s.lat, lng: s.lng,
+      maxR: Math.sqrt(s.base_share_pct) * 1.4,
+      propagationSpeed: affected ? 3.5 : 1.5,
+      repeatPeriod: affected ? 600 : 1200 + s.base_share_pct * 20,
+      color: affected
+        ? "rgba(239,68,68,0.7)"
+        : s.region === "hormuz" ? "rgba(59,130,246,0.6)" : "rgba(34,197,94,0.6)",
+      _supplier: s,
+    };
+  });
+
+  const refineryRings: RingDatum[] = data.refineries.map((r) => ({
+    lat: r.lat, lng: r.lng,
+    maxR: Math.sqrt(r.capacity_bpd / 100000) * 1.2,
+    propagationSpeed: 2, repeatPeriod: 900,
+    color: "rgba(245,158,11,0.7)",
+  }));
+
+  // ── Tanker point objects ─────────────────────────────────────────────────
+  const tankerPoints = tankers.map((t) => {
+    const [lat, lng] = slerp(
+      t.arc.startLat, t.arc.startLng,
+      t.arc.endLat, t.arc.endLng,
+      t.progress
+    );
+    // Build rgba color with per-tanker opacity
+    let base = t.arc.supplier.region === "hormuz" ? "59,130,246" : "34,197,94";
+    if (phase === "active") {
+      if (t.dying || affectedIds.has(t.arc.supplier.id)) base = "239,68,68";
+      else if (t.reroute) base = t.arc.supplier.region === "hormuz" ? "96,165,250" : "74,222,128";
+    }
+    const color = `rgba(${base},${t.opacity.toFixed(2)})`;
+    return { lat, lng, color, id: t.id, reroute: t.reroute };
+  });
+
+  // ── Globe / controls setup ───────────────────────────────────────────────
   const handleGlobeReady = useCallback(() => {
     const g = globeRef.current;
     if (!g) return;
-    // Frame Indian Ocean / Middle East / India
     g.pointOfView({ lat: 20, lng: 65, altitude: 1.8 }, 0);
     const ctrl = g.controls();
     ctrl.autoRotate = true;
@@ -216,114 +326,61 @@ export default function GlobeView({ data }: { data: WorldData }) {
     if (ctrl) ctrl.autoRotate = false;
   }, []);
 
-  // Attach supplier metadata onto ring data for hover detection
-  const activeCrisis = useCrisisStore((s) => s.activeCrisis);
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (autoRotate.current && globeRef.current)
+        globeRef.current.controls().autoRotate = true;
+    }, 100);
+    return () => clearInterval(id);
+  }, []);
 
-  // Determine which supplier IDs are affected by the active crisis
-  const affectedIds = new Set<string>();
-  if (activeCrisis) {
-    data.suppliers.forEach((s) => {
-      if (
-        activeCrisis.affected_regions.includes(s.region) ||
-        activeCrisis.affected_regions.includes(s.id)
-      ) {
-        affectedIds.add(s.id);
-      }
-    });
-  }
-
-  const isAffected = (supplierId: string) =>
-    activeCrisis ? affectedIds.has(supplierId) : false;
-
-  const arcColor = (arc: ArcDatum): string => {
-    if (!activeCrisis) {
-      return arc.supplier.region === "hormuz" ? "#3b82f6" : "#22c55e";
-    }
-    if (affectedIds.has(arc.supplier.id)) return "#ef4444";
-    return arc.supplier.region === "hormuz"
-      ? "rgba(59,130,246,0.25)"
-      : "rgba(34,197,94,0.25)";
-  };
-
-  const supplierRings: (RingDatum & { _supplier: Supplier })[] = data.suppliers.map((s) => ({
-    lat: s.lat,
-    lng: s.lng,
-    maxR: Math.sqrt(s.base_share_pct) * 1.4,
-    propagationSpeed: isAffected(s.id) ? 3.5 : 1.5,
-    repeatPeriod: isAffected(s.id) ? 600 : 1200 + s.base_share_pct * 20,
-    color: isAffected(s.id)
-      ? "rgba(239,68,68,0.7)"
-      : s.region === "hormuz"
-      ? "rgba(59,130,246,0.6)"
-      : "rgba(34,197,94,0.6)",
-    _supplier: s,
-  }));
-
-  const refineryRings: RingDatum[] = data.refineries.map((r) => ({
-    lat: r.lat,
-    lng: r.lng,
-    maxR: Math.sqrt(r.capacity_bpd / 100000) * 1.2,
-    propagationSpeed: 2,
-    repeatPeriod: 900,
-    color: "rgba(245,158,11,0.7)",
-  }));
-
-  // Tanker moving dots — affected routes turn red
-  const tankerObjects = tankers.map((t) => {
-    const [lat, lng] = slerp(
-      t.arc.startLat, t.arc.startLng,
-      t.arc.endLat, t.arc.endLng,
-      t.progress
-    );
-    const color = arcColor(t.arc);
-    return { lat, lng, color, id: t.id };
-  });
-
+  // ── Render ───────────────────────────────────────────────────────────────
   return (
     <div ref={containerRef} className="relative w-full h-full" onMouseDown={handleDragStart}>
       <Globe
         ref={globeRef}
         width={size.w}
         height={size.h}
-        // ── Globe appearance ────────────────────────────────────────────────
         globeImageUrl="//unpkg.com/three-globe/example/img/earth-night.jpg"
         backgroundImageUrl="//unpkg.com/three-globe/example/img/night-sky.png"
-        atmosphereColor={activeCrisis ? "#7f1d1d" : "#1e40af"}
+        atmosphereColor={phase === "active" ? "#7f1d1d" : "#1e40af"}
         atmosphereAltitude={0.15}
-        // ── Arcs ────────────────────────────────────────────────────────────
+        // Arcs
         arcsData={arcs}
         arcStartLat={(d: unknown) => (d as ArcDatum).startLat}
         arcStartLng={(d: unknown) => (d as ArcDatum).startLng}
-        arcEndLat={(d: unknown) => (d as ArcDatum).endLat}
-        arcEndLng={(d: unknown) => (d as ArcDatum).endLng}
-        arcColor={(d: unknown) => arcColor(d as ArcDatum)}
+        arcEndLat={(d: unknown)   => (d as ArcDatum).endLat}
+        arcEndLng={(d: unknown)   => (d as ArcDatum).endLng}
+        arcColor={(d: unknown)    => getArcColor(d as ArcDatum)}
         arcAltitude={0.25}
-        arcStroke={0.4}
+        arcStroke={(d: unknown)   => getArcStroke(d as ArcDatum)}
         arcDashLength={0.4}
         arcDashGap={0.2}
         arcDashAnimateTime={3000}
-        arcDashInitialGap={(d: unknown) => (d as ArcDatum & { _idx: number })._idx * 0.1}
-        // ── Rings (supplier + refinery pulses) ──────────────────────────────
+        arcDashInitialGap={(d: unknown) => (d as ArcDatum)._idx * 0.1}
+        // Rings
         ringsData={[...supplierRings, ...refineryRings]}
-        ringLat={(d: unknown) => (d as RingDatum).lat}
-        ringLng={(d: unknown) => (d as RingDatum).lng}
-        ringMaxRadius={(d: unknown) => (d as RingDatum).maxR}
+        ringLat={(d: unknown)            => (d as RingDatum).lat}
+        ringLng={(d: unknown)            => (d as RingDatum).lng}
+        ringMaxRadius={(d: unknown)      => (d as RingDatum).maxR}
         ringPropagationSpeed={(d: unknown) => (d as RingDatum).propagationSpeed}
-        ringRepeatPeriod={(d: unknown) => (d as RingDatum).repeatPeriod}
-        ringColor={(d: unknown) => () => (d as RingDatum).color}
-        // ── Tanker moving dots ───────────────────────────────────────────────
-        pointsData={tankerObjects}
-        pointLat={(d: unknown) => (d as { lat: number; lng: number }).lat}
-        pointLng={(d: unknown) => (d as { lat: number; lng: number }).lng}
-        pointColor={(d: unknown) => (d as { color: string }).color}
+        ringRepeatPeriod={(d: unknown)   => (d as RingDatum).repeatPeriod}
+        ringColor={(d: unknown)          => () => (d as RingDatum).color}
+        // Tanker dots
+        pointsData={tankerPoints}
+        pointLat={(d: unknown)    => (d as { lat: number; lng: number }).lat}
+        pointLng={(d: unknown)    => (d as { lat: number; lng: number }).lng}
+        pointColor={(d: unknown)  => (d as { color: string }).color}
         pointAltitude={0.01}
-        pointRadius={0.25}
+        pointRadius={(d: unknown) => (d as { reroute: boolean }).reroute ? 0.35 : 0.25}
         pointsMerge={false}
-        // ── Hover (supplier rings layer) via custom HTML elements ────────────
         onGlobeReady={handleGlobeReady}
       />
 
-      {/* Overlay: supplier hover labels via HTML points layer */}
+      {/* Recalibrating sweep overlay */}
+      <RecalibratingOverlay active={phase === "recalibrating"} />
+
+      {/* Supplier hover hit-targets */}
       <SupplierOverlay
         suppliers={data.suppliers}
         globeRef={globeRef}
@@ -353,21 +410,33 @@ export default function GlobeView({ data }: { data: WorldData }) {
               }}
             >
               <p className="font-semibold text-slate-100">{tooltip.supplier.name}</p>
-              <p className="text-text-muted capitalize">
+              <p style={{ color: "#64748b" }} className="capitalize">
                 Region:{" "}
-                <span
-                  style={{
-                    color: tooltip.supplier.region === "hormuz" ? "#3b82f6" : "#22c55e",
-                  }}
-                >
+                <span style={{ color: tooltip.supplier.region === "hormuz" ? "#3b82f6" : "#22c55e" }}>
                   {tooltip.supplier.region}
                 </span>
               </p>
-              <p className="text-text-muted">Grade: <span className="text-slate-300">{tooltip.supplier.grade}</span></p>
-              <p className="text-text-muted">
-                Share:{" "}
-                <span className="font-mono text-accent-amber">{tooltip.supplier.base_share_pct}%</span>
+              <p style={{ color: "#64748b" }}>
+                Grade: <span className="text-slate-300">{tooltip.supplier.grade}</span>
               </p>
+              <p style={{ color: "#64748b" }}>
+                Share:{" "}
+                <span className="font-mono" style={{ color: "#f59e0b" }}>
+                  {tooltip.supplier.base_share_pct}%
+                </span>
+              </p>
+              {/* Show reroute score if crisis active */}
+              {phase === "active" && rerouteById.has(tooltip.supplier.id) && (
+                <p style={{ color: "#64748b" }}>
+                  Viability:{" "}
+                  <span className="font-mono" style={{ color: "#22c55e" }}>
+                    {rerouteById.get(tooltip.supplier.id)}/100
+                  </span>
+                </p>
+              )}
+              {phase === "active" && affectedIds.has(tooltip.supplier.id) && (
+                <p className="font-semibold" style={{ color: "#ef4444" }}>⚠ Route disrupted</p>
+              )}
             </div>
           </motion.div>
         )}
@@ -378,22 +447,22 @@ export default function GlobeView({ data }: { data: WorldData }) {
         className="absolute bottom-6 left-6 text-xs space-y-1.5 rounded-lg px-3 py-2"
         style={{ background: "rgba(13,17,23,0.85)", border: "1px solid #1e293b" }}
       >
-        <p className="text-text-muted uppercase tracking-widest text-[10px] mb-2">Supply Routes</p>
+        <p style={{ color: "#64748b" }} className="uppercase tracking-widest text-[10px] mb-2">
+          Supply Routes
+        </p>
         <LegendRow color="#3b82f6" label="Hormuz corridor" />
         <LegendRow color="#22c55e" label="Non-Hormuz corridor" />
         <LegendRow color="#f59e0b" label="India refinery" />
+        {phase === "active" && <LegendRow color="#ef4444" label="Disrupted route" />}
       </div>
     </div>
   );
 }
 
-// ─── Supplier HTML overlay for hover detection ────────────────────────────────
+// ─── Supplier hover overlay ───────────────────────────────────────────────────
 
 function SupplierOverlay({
-  suppliers,
-  globeRef,
-  size,
-  onHover,
+  suppliers, globeRef, size, onHover,
 }: {
   suppliers: Supplier[];
   globeRef: React.RefObject<GlobeMethods | undefined>;
@@ -405,10 +474,7 @@ function SupplierOverlay({
   useEffect(() => {
     let raf: number;
     const update = () => {
-      if (!globeRef.current) {
-        raf = requestAnimationFrame(update);
-        return;
-      }
+      if (!globeRef.current) { raf = requestAnimationFrame(update); return; }
       const pts = suppliers.map((s) => {
         const coords = globeRef.current?.getScreenCoords(s.lat, s.lng, 0.01);
         return { x: coords?.x ?? -9999, y: coords?.y ?? -9999, s };
@@ -426,19 +492,10 @@ function SupplierOverlay({
         <div
           key={s.id}
           className="absolute pointer-events-auto cursor-pointer"
-          style={{
-            left: x - 8,
-            top: y - 8,
-            width: 16,
-            height: 16,
-          }}
-          onMouseEnter={(e) =>
-            onHover({ x: e.clientX, y: e.clientY, supplier: s })
-          }
-          onMouseMove={(e) =>
-            onHover({ x: e.clientX, y: e.clientY, supplier: s })
-          }
-          onMouseLeave={() => onHover(null)}
+          style={{ left: x - 8, top: y - 8, width: 16, height: 16 }}
+          onMouseEnter={(e) => onHover({ x: e.clientX, y: e.clientY, supplier: s })}
+          onMouseMove={(e)  => onHover({ x: e.clientX, y: e.clientY, supplier: s })}
+          onMouseLeave={()  => onHover(null)}
         />
       ))}
     </div>
