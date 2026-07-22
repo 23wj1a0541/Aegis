@@ -1,0 +1,53 @@
+{
+  "india": { "lat": 19.0760, "lng": 72.8777, "name": "Jawaharlal Nehru Port, Mumbai" },
+  "refineries": [
+    { "name": "Jamnagar (Reliance)", "lat": 22.34, "lng": 69.08, "capacity_bpd": 1240000 },
+    { "name": "Vadinar (Nayara)", "lat": 22.47, "lng": 69.72, "capacity_bpd": 400000 },
+    { "name": "Paradip (IOC)", "lat": 20.31, "lng": 86.61, "capacity_bpd": 300000 }
+  ],
+  "suppliers": [
+    { "id": "iraq", "name": "Iraq", "lat": 30.0, "lng": 47.9, "region": "hormuz", "base_share_pct": 20, "grade": "medium sour" },
+    { "id": "russia", "name": "Russia (via UAE intermediaries)", "lat": 24.47, "lng": 54.37, "region": "non-hormuz", "base_share_pct": 18, "grade": "medium sour" },
+    { "id": "saudi", "name": "Saudi Arabia", "lat": 26.3, "lng": 50.2, "region": "hormuz", "base_share_pct": 16, "grade": "light sour" },
+    { "id": "uae", "name": "UAE", "lat": 24.45, "lng": 54.4, "region": "hormuz", "base_share_pct": 11, "grade": "light sweet" },
+    { "id": "us", "name": "United States (Gulf Coast)", "lat": 29.3, "lng": -94.8, "region": "non-hormuz", "base_share_pct": 6, "grade": "light sweet" },
+    { "id": "guyana", "name": "Guyana", "lat": 6.8, "lng": -58.2, "region": "non-hormuz", "base_share_pct": 2, "grade": "light sweet" },
+    { "id": "brazil", "name": "Brazil", "lat": -22.9, "lng": -43.2, "region": "non-hormuz", "base_share_pct": 4, "grade": "medium sweet" },
+    { "id": "nigeria", "name": "Nigeria", "lat": 6.45, "lng": 3.4, "region": "non-hormuz", "base_share_pct": 4, "grade": "light sweet" },
+    { "id": "angola", "name": "Angola", "lat": -8.83, "lng": 13.24, "region": "non-hormuz", "base_share_pct": 3, "grade": "light sweet" }
+  ],
+  "crises": [
+    {
+      "id": "hormuz_closure",
+      "label": "Strait of Hormuz Closure",
+      "affected_regions": ["hormuz"],
+      "supply_loss_pct": 52,
+      "price_shock_pct": 8.5,
+      "description": "Full or partial closure of the Strait of Hormuz halts tanker transit for Gulf-origin crude."
+    },
+    {
+      "id": "red_sea_blockade",
+      "label": "Red Sea / Bab-el-Mandeb Blockade",
+      "affected_regions": ["hormuz"],
+      "supply_loss_pct": 15,
+      "price_shock_pct": 4,
+      "description": "Houthi attacks force tankers around Cape of Good Hope, adding 10-14 days transit time."
+    },
+    {
+      "id": "opec_cut",
+      "label": "OPEC+ Emergency Production Cut",
+      "affected_regions": ["hormuz", "non-hormuz"],
+      "supply_loss_pct": 10,
+      "price_shock_pct": 6,
+      "description": "Coordinated OPEC+ output cut tightens global spot supply across all corridors."
+    },
+    {
+      "id": "sanctions_snapback",
+      "label": "Sanctions Snapback on Russian Intermediaries",
+      "affected_regions": ["russia"],
+      "supply_loss_pct": 18,
+      "price_shock_pct": 3,
+      "description": "Secondary sanctions freeze UAE-based trading intermediaries handling Russian-origin crude."
+    }
+  ]
+}
